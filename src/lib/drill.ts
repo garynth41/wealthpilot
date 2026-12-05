@@ -34,6 +34,10 @@ export interface DrillFilter {
   source?: string
   /** 0 = Sunday … 6 = Saturday */
   weekday?: number
+  /** 0.40.0 — exactly these transactions, whatever they are (an insight's own list: fees, returned payments, a pair charged twice). The
+   *  dates and `flow` are not applied. A purchase counts as money out, a refund or a deposit as money back (negative), and a payment or
+   *  transfer between accounts is listed at its amount but cannot be re-filed here. */
+  ids?: string[]
 }
 /** One line of a drill-down: a transaction, or one slice of a split transaction. `amount` is signed for spending (a refund is negative).
  *  `slice` = part of a split; `fixed` = a line that is listed but not re-filed here (a loan payment, a transfer), with the words to show. */
@@ -48,7 +52,16 @@ export function drillLines(d: Data, f: DrillFilter): DrillLine[] {
   const tx = inR.filter(budgetable)
   const line = (l: { txn: Transaction; category_id?: string | null; amount: number; split?: unknown }, sign = 1, fixed?: string): DrillLine => ({ txn: l.txn, category_id: l.category_id ?? null, amount: sign * l.amount, slice: !!l.split, ...(fixed ? { fixed } : {}) })
   let lines: DrillLine[]
-  if (f.flow === 'income') {
+  if (f.ids) {
+    const want = new Set(f.ids); const rows = d.transactions.filter(t => want.has(t.id) && t.status !== 'void' && !t.duplicate_of)
+    const flow = (t: Transaction) => flowOf(t, acct)
+    lines = [
+      ...categoryLines(d, rows.filter(t => flow(t) === 'spend')).map(l => line(l)),
+      ...categoryLines(d, rows.filter(t => flow(t) === 'refund')).map(l => line(l, -1)),
+      ...rows.filter(t => flow(t) === 'income').map(t => line({ txn: t, category_id: t.category_id, amount: t.amount }, -1, 'money in')),
+      ...rows.filter(t => t.kind === 'transfer' && flow(t) !== 'spend' && flow(t) !== 'income').map(t => { const fl = flow(t); return line({ txn: t, category_id: t.category_id, amount: t.amount }, 1, fl === 'card' ? 'card payment' : FIXED[fl] || 'transfer') }),
+    ]
+  } else if (f.flow === 'income') {
     // split deposits count slice by slice, as a budget's income lines do
     lines = categoryLines(d, tx.filter(t => flowOf(t, acct) === 'income')).map(l => line(l))
     if (f.source !== undefined) lines = lines.filter(l => incomeSource(d, l.txn).key === f.source)

@@ -1,17 +1,21 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useData } from '../app/hooks'
+import { useStore } from '../app/store'
 import { Card, KPI, Note, Seg, AList, Pill, Empty, Btn } from '../components/ui'
 import { Chart, C, PALETTE, Gauge, cssVar } from '../components/Chart'
 import { useDrill } from '../components/DrillDown'
 import { merchantAnalysis, subscriptionAnalysis, wasteDetection, healthIndicators, type WasteKind } from '../lib/intelligence'
+import { buildInsights, visibleInsights, hideInsight, type Insight, type InsightSeverity } from '../lib/insights'
 import { fmtMoney, fm2, fmtPct } from '../lib/money'
 import { addDays, fmtD, monthEnd, monthStart, curMonth, mAdd, today } from '../lib/dates'
 
-const WASTE_LABEL: Record<WasteKind, string> = { duplicate: 'Duplicate charge', rising_subscription: 'Subscription went up', bank_fee: 'Bank / card fee', late_fee: 'Late fee', unused_subscription: 'Dormant subscription', spike: 'Spending spike', outlier: 'Unusually large' }
+const SEV: Record<InsightSeverity, string> = { crit: 'Act on this', warn: 'Worth fixing', info: 'Good to know', good: 'Going well' }
+const FIRST = 8
+const WASTE_LABEL: Record<WasteKind, string> = { duplicate: 'Charged twice?', rising_subscription: 'Subscription went up', bank_fee: 'Bank / card fee', late_fee: 'Late fee', unused_subscription: 'Dormant subscription', spike: 'Spending spike', outlier: 'Unusually large' }
 
 export function InsightsPage() {
-  const { data, settings, insert, guarded, canEdit } = useData(); const c = C(); const pal = PALETTE()
+  const { data, settings, insert, guarded, canEdit, saveSettings } = useData(); const c = C(); const pal = PALETTE()
   // Add to Bills (0.19.0): a detected recurring charge becomes a recurring item with the amount, cadence, next date, account and category of its last charge
   const addToBills = (r: { name: string; amount: number; cadence: string; next: string; last: string; lastAmount: number }) => guarded(async () => {
     const lastTx = data.transactions.filter(t => t.kind === 'expense' && (t.payee || '').trim().toLowerCase() === r.name.trim().toLowerCase()).sort((a, b) => b.date.localeCompare(a.date))[0]
@@ -27,6 +31,15 @@ export function InsightsPage() {
   const health = useMemo(() => healthIndicators(data, settings, look), [data, settings, look])
   const wasteTotal = waste.filter(w => w.kind !== 'unused_subscription' && w.kind !== 'rising_subscription').reduce((a, w) => a + w.amount, 0)
   const top = merchants.slice(0, 12); const drill = useDrill()
+  // Insights (0.40.0): the list is worked out from the transactions each time; each one opens the exact transactions it stands on
+  const allInsights = useMemo(() => buildInsights(data, settings, today()), [data, settings]); const [more, setMore] = useState(false)
+  const insights = useMemo(() => visibleInsights(allInsights, settings.insightHide, today()), [allInsights, settings.insightHide]); const hiddenN = allInsights.length - insights.length
+  const see = (i: Insight) => { if (i.drill) drill(i.title, i.drill, i.why) }
+  const hide = (i: Insight) => guarded(() => saveSettings({ insightHide: hideInsight(useStore.getState().settings().insightHide, i.id, today()) }), 'Hidden for 30 days')
+  const showHidden = () => guarded(() => saveSettings({ insightHide: {} }), 'Showing every insight again')
+  const fix = (i: Insight) => { const f = i.fix; if (!f) return
+    if (f.kind === 'not_duplicate') return guarded(() => useStore.getState().notDuplicates(f.ids), 'Kept as two separate charges')
+    return guarded(() => useStore.getState().mergeDuplicates(f.out, [f.into], { kind: 'transfer', to_account_id: f.to }), 'Counted as one transfer — undo it in Transactions → Duplicates') }
   const prevMonths = [...Array(look)].map((_, i) => mAdd(curMonth(), -(look - i)))
   const gcol = (n: number) => (n >= 70 ? c.good : n >= 40 ? c.warn : c.crit)
   const steps = [{ range: [0, 40] as [number, number], color: c.critSoft }, { range: [40, 70] as [number, number], color: cssVar('--warn-soft') }, { range: [70, 100] as [number, number], color: cssVar('--good-soft') }]
@@ -40,6 +53,24 @@ export function InsightsPage() {
       <KPI l="Waste found" v={fmtMoney(wasteTotal)} cls={wasteTotal > 0 ? 'crit' : 'good'} s={`${waste.length} findings · last 90 days`} />
     </div>
     <div className="grid g12">
+      <Card span={12} title="Insights for you" hint="what your own transactions say, most important first · open any one to see exactly which transactions it means" right={hiddenN > 0 && canEdit ? <Btn sm onClick={showHidden}>Show {hiddenN} hidden</Btn> : undefined}>
+        {insights.length === 0 ? <Empty>{allInsights.length ? 'Every insight is hidden for now.' : 'Nothing to point out yet — insights appear once there are a few weeks of transactions.'}</Empty> : <div className="insights" data-testid="insights">
+          {(more ? insights : insights.slice(0, FIRST)).map(i => <div key={i.id} className={`insight sev-${i.severity}`} data-kind={i.kind}>
+            <div className="insight-main"><div className="insight-h"><Pill cls={i.severity}>{SEV[i.severity]}</Pill> <b>{i.title}</b></div>
+              <div className="insight-why">{i.why}</div>
+              {i.action && <div className="insight-do"><b>What to do:</b> {i.action}</div>}</div>
+            <div className="insight-side">{i.impactLabel && <div className="insight-worth">{i.impactLabel}</div>}
+              <div className="insight-acts">
+                {i.drill && i.count > 0 && <Btn sm primary onClick={() => see(i)}>See the {i.count === 1 ? 'transaction' : `${i.count} transactions`}</Btn>}
+                {i.fix && canEdit && <Btn sm onClick={() => fix(i)}>{i.fix.kind === 'not_duplicate' ? 'Not a duplicate' : 'Count as one transfer'}</Btn>}
+                {i.link && <Link to={i.link.to} className="btn sm">{i.link.label}</Link>}
+                {canEdit && <Btn sm onClick={() => hide(i)} title="Put this one away for 30 days">Hide</Btn>}
+              </div></div>
+          </div>)}
+          {insights.length > FIRST && <div style={{ marginTop: 8 }}><Btn sm onClick={() => setMore(m => !m)}>{more ? 'Show fewer' : `Show all ${insights.length}`}</Btn></div>}
+        </div>}
+      </Card>
+
       <Card span={4} title="Cash-flow score" hint="savings rate vs target + months of cover" right={<Seg value={String(look) as '3' | '6'} options={[['3', '3 mo'], ['6', '6 mo']]} onChange={v => setLook(+v as 3 | 6)} />}>
         <Gauge value={health.cashFlowScore} max={100} label={`${health.cashFlowScore} / 100`} color={gcol(health.cashFlowScore)} steps={steps} />
         <Note>60% how close your savings rate is to the {settings.savingsTargetPct}% target, 40% how many months of spending your cash covers (green at {settings.runwayGreen}).</Note>
@@ -50,16 +81,18 @@ export function InsightsPage() {
       </Card>
       <Card span={4} title="What to look at">{health.notes.length ? <AList items={health.notes.map(n => ({ c: 'warn', t: n }))} /> : <AList items={[{ c: 'good', t: 'Nothing stands out', m: 'savings rate, cover and discretionary share are all inside your targets' }]} />}</Card>
 
-      <Card span={12} title="Waste detection" hint="duplicates, fees, late fees, rising or dormant subscriptions, spikes and outliers · last 90 days">
+      <Card span={12} title="Waste detection" hint="charges that look billed twice, fees, late fees, rising or dormant subscriptions, spikes and outliers · last 90 days">
         {waste.length === 0 ? <Empty>Nothing looks wasteful in the last 90 days.</Empty> : <div className="tblwrap"><table className="tbl"><thead><tr><th>Finding</th><th>Detail</th><th>Date</th><th className="num">Amount</th><th></th></tr></thead><tbody>
-          {waste.map((w, i) => <tr key={i}><td><Pill cls={w.severity}>{WASTE_LABEL[w.kind]}</Pill> <b>{w.title}</b></td><td style={{ color: 'var(--ink-2)' }}>{w.detail}</td><td>{fmtD(w.date)}</td><td className="num">{fm2(w.amount)}</td><td>{w.txnIds.length > 0 && <Link to={`/transactions?ids=${w.txnIds.join(',')}`} className="btn sm">Open</Link>}{(w.kind === 'unused_subscription' || w.kind === 'rising_subscription') && <Link to="/bills" className="btn sm">Bills</Link>}</td></tr>)}
+          {waste.map((w, i) => <tr key={i}><td><Pill cls={w.severity}>{WASTE_LABEL[w.kind]}</Pill> <b>{w.title}</b></td><td style={{ color: 'var(--ink-2)' }}>{w.detail}</td><td>{fmtD(w.date)}</td><td className="num">{fm2(w.amount)}</td><td>{w.txnIds.length > 0 && <Btn sm onClick={() => drill(w.title, { from: addDays(today(), -120), to: today(), ids: w.txnIds }, w.detail)}>See</Btn>}{w.txnIds.length > 0 && <Link to={`/transactions?ids=${w.txnIds.join(',')}`} className="btn sm">Open</Link>}{w.kind === 'duplicate' && canEdit && <Btn sm onClick={() => guarded(() => useStore.getState().notDuplicates(w.txnIds), 'Kept as two separate charges')}>Not a duplicate</Btn>}{(w.kind === 'unused_subscription' || w.kind === 'rising_subscription') && <Link to="/bills" className="btn sm">Bills</Link>}</td></tr>)}
         </tbody></table></div>}
       </Card>
 
       <Card span={7} title="Merchants" hint="where the money goes" right={<Seg value={win} options={[['30', '30 days'], ['month', 'This month'], ['90', '90 days']]} onChange={setWin} />}>
         {top.length === 0 ? <Empty>No spending in this window.</Empty> : <>
           <Chart title="Spending by merchant" onPick={p => { const m = top[top.length - 1 - p.index]; if (m) drill(m.name, { from, to, flow: 'purchases', merchant: m.key }, 'Every purchase from this merchant, as the chart counts them — refunds are not taken off here.') }} data={[{ type: 'bar', orientation: 'h', x: top.map(m => m.total).reverse(), y: top.map(m => m.name).reverse(), marker: { color: top.map((_, i) => pal[i % pal.length]).reverse() }, hovertemplate: '%{y}: $%{x:,.2f}<extra></extra>' }]} layout={{ showlegend: false, xaxis: { tickprefix: '$' }, yaxis: { automargin: true }, margin: { l: 10 } }} height={Math.max(220, 26 * top.length + 60)} />
-          <div className="tblwrap" style={{ marginTop: 8 }}><table className="tbl"><thead><tr><th>Merchant</th><th className="num">Visits</th><th className="num">Total</th><th className="num">Avg</th><th className="num">vs prior</th><th>Categories</th></tr></thead><tbody>
+          {/* 0.40.0: the list scrolls inside the card past about a dozen rows. Left to grow, 25 merchants made this card — and the Subscriptions
+              card beside it, which matches its height — so tall that the subscription chart outgrew half the screen. */}
+          <div className="tblwrap" style={{ marginTop: 8, maxHeight: 440 }}><table className="tbl"><thead><tr><th>Merchant</th><th className="num">Visits</th><th className="num">Total</th><th className="num">Avg</th><th className="num">vs prior</th><th>Categories</th></tr></thead><tbody>
             {merchants.slice(0, 25).map(m => <tr key={m.key}><td><b>{m.name}</b></td><td className="num">{m.count}</td><td className="num">{fm2(m.total)}</td><td className="num">{fm2(m.avg)}</td><td className="num" style={{ color: m.change == null ? 'var(--ink-3)' : m.change > 0.1 ? 'var(--crit)' : m.change < -0.1 ? 'var(--good)' : undefined }}>{m.change == null ? 'new' : (m.change > 0 ? '+' : '') + Math.round(m.change * 100) + '%'}</td><td style={{ color: 'var(--ink-2)' }}>{m.categories.join(', ')}</td></tr>)}
           </tbody></table></div></>}
       </Card>

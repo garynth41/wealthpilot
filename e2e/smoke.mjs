@@ -240,7 +240,18 @@ for (const W of [1400, 390]) {
     await p.screenshot({ path: 'e2e/shots/1400_budget_pay.png', fullPage: true })
     // dark mode + back/forward
     // insights: scores render and the waste table links to transactions
-    await p.goto('http://localhost:4173/#/insights'); await p.waitForTimeout(900); ok(/\/ 100/.test(await p.locator('.card').first().textContent()), 'insights shows a cash-flow score'); ok((await p.locator('table.tbl').count()) >= 2, 'insights renders merchant and subscription tables')
+    await p.goto('http://localhost:4173/#/insights'); await p.waitForTimeout(900); ok(/\/ 100/.test(await p.locator('.card', { hasText: 'Cash-flow score' }).first().textContent()), 'insights shows a cash-flow score'); ok((await p.locator('table.tbl').count()) >= 2, 'insights renders merchant and subscription tables')
+    // 0.40.0: Insights for you — each finding opens exactly the transactions it stands on, and can be put away and brought back
+    { const rows = p.locator('[data-testid=insights] .insight'); const n0 = await rows.count(); ok(n0 >= 2, `insights lists findings from the transactions (${n0})`)
+      ok(await p.locator('.card', { hasText: 'Insights for you' }).first().evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'the insights card fits the screen')
+      const seeBtn = rows.locator('button', { hasText: /^See the/ }).first(), want = +((await seeBtn.innerText()).match(/\d+/)?.[0] || 1), title = (await rows.filter({ has: p.locator('button', { hasText: /^See the/ }) }).first().locator('.insight-h b').innerText()).trim()
+      await seeBtn.click(); const dlg = p.locator('.modal[role=dialog]'); await dlg.waitFor({ timeout: 5000 })
+      const got = +(await dlg.locator('[data-dd=count]').innerText()), listed = await dlg.locator('.dd-tbl tbody tr').count()
+      ok(got === want && listed === Math.min(got, 200) && (await dlg.locator('h2').innerText()).trim() === title, `an insight opens the ${want} transaction${want === 1 ? '' : 's'} it stands on ("${title}")`)
+      await p.keyboard.press('Escape'); await dlg.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {})
+      await rows.first().locator('button', { hasText: 'Hide' }).click(); await p.waitForTimeout(700)
+      ok((await rows.count()) === n0 - 1 && (await p.locator('button', { hasText: 'Show 1 hidden' }).count()) === 1, 'Hide puts an insight away')
+      await p.locator('button', { hasText: 'Show 1 hidden' }).click(); await p.waitForTimeout(700); ok((await rows.count()) === n0, 'Show hidden brings it back') }
     // connections: import a CSV with one new row and one duplicate of an existing transaction
     const dupTx = await p.evaluate(() => JSON.parse(localStorage.getItem('wealthpilot.demo')).data.transactions.find(t => t.kind === 'expense' && t.payee && t.account_id))
     const chkId = await p.evaluate(() => JSON.parse(localStorage.getItem('wealthpilot.demo')).data.accounts.find(a => a.name === 'Huntington Checking').id)
@@ -734,6 +745,16 @@ for (const W of [1400, 390]) {
     await p.reload(); await p.waitForTimeout(900); await p.click('button:has-text("Review")'); await p.waitForTimeout(400)
     ok(/Needs your decision \(1\)/.test(await p.locator('.modal').textContent()) && (await p.locator('.modal a[href*="focus="]').count()) >= 2, 'a possible duplicate shows in the dialog with links to both rows'); await p.click('.modal button:has-text("Two different transactions")'); await p.waitForTimeout(400)
     ok(/Needs your decision \(0\)/.test(await p.locator('.modal').textContent()), '"Two different transactions" settles the pair'); await p.click('.modal button:has-text("Close")'); await p.waitForTimeout(200)
+    // 0.40.0: a payment recorded by hand that the bank shows as its own row nine days later — offered under "not confirmed by the bank", linked with one press
+    await p.evaluate(() => { const k = 'wealthpilot.demo'; const j = JSON.parse(localStorage.getItem(k)); const t = j.data.transactions.find(x => x.external_id === 'sfin:a1'); const iso = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10)
+      const e = { ...t, id: 'loose-e', external_id: null, source: 'manual', status: 'cleared', payee: 'E2E cable bill', amount: 82.4, date: iso(20), dedupe_ok: false, duplicate_of: null }
+      j.data.transactions.push(e, { ...t, id: 'loose-b', external_id: 'sfin:loose1', source: 'import', payee: 'CABLE CO 800-555', amount: 82.4, date: iso(11), category_id: null }, { ...t, id: 'loose-n', external_id: 'sfin:loose2', source: 'import', payee: 'Feed marker', amount: 3.33, date: iso(1) }); localStorage.setItem(k, JSON.stringify(j)) })
+    await p.reload(); await p.waitForTimeout(900); ok(/recorded not confirmed by the bank/.test(await p.locator('.banner').allTextContents().then(a => a.join(' '))), 'the ledger says a recorded payment has no bank row behind it')
+    await p.click('button[data-id="dups"]'); await p.waitForTimeout(400); const looseCard = p.locator('.modal [data-loose="loose-e"]')
+    ok((await looseCard.count()) === 1 && /CABLE CO/.test(await looseCard.textContent()) && /the same amount, 9 days later/.test(await looseCard.textContent()), 'the review offers the bank row the entry could be, and says why')
+    await looseCard.locator('button', { hasText: 'Same payment' }).click(); await p.waitForTimeout(700)
+    ok((await p.locator('.modal [data-loose="loose-e"]').count()) === 0 && await p.evaluate(() => { const j = JSON.parse(localStorage.getItem('wealthpilot.demo')); const e = j.data.transactions.find(x => x.id === 'loose-e'), b = j.data.transactions.find(x => x.id === 'loose-b'); return e.duplicate_of === 'loose-b' && b.kind === 'expense' && !!b.category_id }), '"Same payment" hides the entry behind the bank row, which takes its category')
+    await p.click('.modal button:has-text("Close")'); await p.waitForTimeout(200)
     await p.goto('http://localhost:4173/#/connections'); await p.waitForTimeout(500); ok(/Year-to-date coverage \(\d{4}\)/.test(await p.locator('main').textContent()) && /90 days/.test(await p.locator('main').textContent()), 'Bank Connections shows year-to-date coverage per account and month')
     await p.goto('http://localhost:4173/#/settings'); await p.waitForTimeout(500)
     // 0.11.2: email-capture settings live in Settings → General, and dialogs/toasts stay readable in both themes
