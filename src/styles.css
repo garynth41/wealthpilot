@@ -785,3 +785,15 @@ button.dd-row{cursor:pointer} button.dd-row:hover{background:var(--surface-2)} .
 .tbl-grid > tbody > tr > td.pinr1,.tbl-grid > thead > tr > th.pinr1{box-shadow:-8px 0 8px -8px rgba(15,17,20,.28)} :root[data-theme="dark"] .tbl-grid .pinr1{box-shadow:-8px 0 8px -8px rgba(0,0,0,.7)}
 .tbl-grid > tbody > tr > td.pinr .btnrow{flex-wrap:nowrap}
 @media (max-width:640px){ .catgroups ol{grid-template-columns:1fr} }
+
+/* Insights (0.40.0): one finding per row — what was found, what to do, what it is worth, and the way into its transactions */
+.insights{display:flex;flex-direction:column;gap:8px}
+.insight{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,260px);gap:12px;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:var(--radius)}
+.insight.sev-crit{border-left-color:var(--crit)} .insight.sev-warn{border-left-color:var(--warn)} .insight.sev-info{border-left-color:var(--blue,var(--accent))} .insight.sev-good{border-left-color:var(--good)}
+.insight-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:14px}
+.insight-why{color:var(--ink-2);font-size:13px;margin-top:4px}
+.insight-do{font-size:13px;margin-top:4px}
+.insight-side{display:flex;flex-direction:column;gap:6px;align-items:flex-end;justify-content:center;text-align:right}
+.insight-worth{font-size:12.5px;font-weight:600}
+.insight-acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:760px){.insight{grid-template-columns:1fr}.insight-side{align-items:flex-start;text-align:left}.insight-acts{justify-content:flex-start}}

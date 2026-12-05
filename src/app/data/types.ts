@@ -217,6 +217,8 @@ export interface Settings {
   payStubs?: Record<UUID, PayStub>
   /** 0.39.0: investing set-up — each account's tax type, HSA coverage, the target mix and the return assumptions (lib/contrib.ts, lib/allocation.ts) */
   invest?: InvestSettings
+  /** 0.40.0: insights put away for a while on Spending Intelligence — insight id → the day it may be shown again (lib/insights.ts) */
+  insightHide?: Record<string, ISODate>
 }
 /** One paycheck, taken apart (0.39.0). Every amount is per paycheck, in dollars. Pre-tax: `k401` (traditional 401(k), 403(b), 457, TSP), `hsa`
  *  (HSA through payroll) and `sec125` (health, dental, vision premiums, FSA and other pre-tax benefits). After-tax: `roth401k` and `afterTax`.

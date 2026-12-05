@@ -2,9 +2,10 @@ import type { GuidePage } from '../types'
 
 export const insights: GuidePage = {
   path: '/insights',
-  summary: 'Where the money goes by merchant, recurring charges you may have forgotten, money leaking to fees and duplicates, and two health scores built from your last few full months.',
+  summary: 'What your own transactions say and what to do about it, where the money goes by merchant, recurring charges you may have forgotten, money leaking to fees and double charges, and two health scores built from your last few full months.',
   start: [
-    'Check Waste detection first: late fees, duplicate charges and bank fees are the easiest money to get back.',
+    'Read Insights for you from the top: the most pressing finding is first. Where a finding stands on transactions, click See the transactions to see exactly which ones it means.',
+    'Then check Waste detection: late fees, charges billed twice and bank fees are the easiest money to get back.',
     'Look under Subscriptions & recurring charges for charges the app found that are not on Bills & Subscriptions yet, and click + Add to Bills so the forecast and reminders include them.',
     'Switch Merchants between 30 days, This month and 90 days to see who gets the most of your money.',
     'Set your savings-rate target in Settings → General → Planning thresholds so the scores measure against your own goal.',
@@ -15,9 +16,34 @@ export const insights: GuidePage = {
     { term: 'Expense ratio', text: 'The monthly burn rate (spending plus loan payments) divided by monthly income. Green at 80% or less, amber up to 100%, red above — spending more than you earn.' },
     { term: 'Months covered', text: 'Cash on hand divided by the monthly burn rate: how many months you could pay your way if income stopped. Coloured by your runway thresholds in Settings.' },
     { term: 'Subscriptions', text: 'What your subscriptions cost a month: the subscriptions on Bills & Subscriptions plus the recurring charges the app detected that are not there. Underneath: how many, the yearly total, and how many are not on Bills yet (amber when there are any).' },
-    { term: 'Waste found', text: 'The total of the duplicate charges, bank and card fees, late fees, spending spikes and unusually large charges found in the last 90 days. Rising and dormant subscriptions are listed below but not added in. Underneath: how many findings in all.' },
+    { term: 'Waste found', text: 'The total of the charges that look billed twice, bank and card fees, late fees, spending spikes and unusually large charges found in the last 90 days. Rising and dormant subscriptions are listed below but not added in. Underneath: how many findings in all.' },
   ],
   cards: [
+    {
+      title: 'Insights for you',
+      what: 'A short list of findings from your own transactions, most pressing first. Each one says what was found with the figures, the one thing to do about it, and what it is worth. Nothing here is stored: the list is worked out again every time, and a finding goes away when what caused it does.',
+      how: [
+        'Click See the transactions, where a finding has it, to open the exact transactions it stands on. A finding about your accounts (two with one name, a bank that stopped updating) has none. In that panel you can re-file purchases, narrow to one merchant, or open the same set in the ledger.',
+        'Use the other button on a finding to go where it is fixed: Review, Check money in and out, Bills & Subscriptions, Accounts, Connections or Budget.',
+        'Not a duplicate tells the app that two identical charges really are two. Count as one transfer turns the two halves of a move between your own accounts into one transfer, so it is neither income nor spending; undo it under Transactions → Duplicates.',
+        'Hide puts a finding away for 30 days. Show hidden brings every hidden finding back.',
+      ],
+      fields: [
+        { term: 'Act on this / Worth fixing / Good to know / Going well', text: 'How pressing a finding is. Act on this: a late fee, a returned payment in the last 45 days, or spending more than came in. Worth fixing: money you can get back or figures that are wrong. Good to know: habits and totals. Going well: what is working.' },
+        { term: 'How much of your income you kept', text: 'Your savings rate over the last three full months against your target, how much a month closes the gap, and your three largest flexible categories. See the transactions lists the flexible spending of those months.' },
+        { term: 'Fees', text: 'Every bank fee, card fee and late fee in the last 4 months, grouped by what charged it, with the yearly cost at that pace. A fee that comes back every month is named, because it can usually be waived.' },
+        { term: 'Returned or stopped payments', text: 'Payments the bank sent back or stopped in the last 4 months. Each usually brings a fee and can be reported as late.' },
+        { term: 'Checking ran short', text: 'How many times overdraft protection moved money in to cover checking in the last 4 months, how much in all, and the cushion that would have covered the largest.' },
+        { term: 'A merchant or a category, many times', text: 'A merchant you bought from 8 or more times in 90 days at $40 or less on average, or a flexible category with 12 or more purchases adding up to $300 or more: the total, the yearly pace, and what one fewer a week (or a fifth less) keeps in a year.' },
+        { term: 'Above usual', text: 'A category that was at least $75 and 30% above its average of the three months before, in the last full month. Fixed costs such as rent are not compared.' },
+        { term: 'Subscriptions and pay-later plans', text: 'What your subscriptions and repeating charges cost a month and a year, and the payments made to pay-later lenders in the last 90 days.' },
+        { term: 'Charged twice', text: 'The same merchant and amount twice in one account on one day (or within two days for $25 or more), with nothing else of that amount from that merchant within 20 days. A charge that repeats as a routine, like the same coffee reload every few days, is not listed. Two charges further apart than that are not compared.' },
+        { term: 'No bank record behind it', text: 'Payments you typed, took from email or marked paid on an account the bank reports on, which the bank has not shown after 7 days — or which the bank shows as its own separate row. Review opens them under Transactions → Duplicates.' },
+        { term: 'Counted as income and as spending', text: 'Money that moved between two of your own accounts but is counted as spending in one and income in the other, because the two rows were marked as separate transactions.' },
+        { term: 'Two accounts with one name, and a bank that stopped updating', text: 'Two active accounts of the same kind with the same name are probably one thing counted twice in your net worth. An account whose bank figure is several days behind your other accounts needs its bank connected again.' },
+      ],
+      tips: ['A yearly figure for fees or a habit is the last 4 months or 90 days carried forward at the same pace — a guide to what it costs, not a forecast. The yearly cost of subscriptions is different: it comes from each one\'s amount and how often it bills.', 'Accounts and transactions you left out of your figures are not read.'],
+    },
     {
       title: 'Cash-flow score',
       what: 'One number from 0 to 100 for how healthy your cash flow is: how close your savings rate is to your target and how many months your cash would cover.',
@@ -36,7 +62,7 @@ export const insights: GuidePage = {
         { term: 'Essentials / discretionary', text: 'The share of spending in Essential-priority and Discretionary-priority categories over the same months.' },
         { term: 'Gauge colours', text: 'Green at 70 or more, amber from 40 to 69, red below 40.' },
       ],
-      tips: ['Fees are expenses whose payee or memo mentions a fee, overdraft, NSF, insufficient funds, an interest or finance charge, a service or maintenance charge, an ATM fee or a foreign transaction.', 'Set each category\'s priority in Settings → Categories so the essential and discretionary shares are right.'],
+      tips: ['Fees are expenses whose payee or memo mentions a fee, overdraft, NSF, insufficient funds, an interest or finance charge, a service charge or a foreign transaction. Money the bank moved between your own accounts to cover an overdraft is not a fee; the charge for it is.', 'Set each category\'s priority in Settings → Categories so the essential and discretionary shares are right.'],
     },
     {
       title: 'What to look at',

@@ -9,7 +9,8 @@ import { SupabaseRepo } from './data/supabaseRepo'
 import { hasSupabase, sb } from './supabase'
 import { LS, APP_VERSION, cmpVer } from './config'
 import { canViewPath } from '../lib/access'
-import { planDedupe, unpairPatch, type DTxn } from '../lib/dedupe'
+import { planDedupe, unpairPatch, dedupeOptions, type DTxn } from '../lib/dedupe'
+import { confirmPlan } from '../lib/unconfirmed'
 import { paycheckOnFile } from '../lib/paySchedule'
 import { post, effects, type Delta } from '../lib/ledger'
 import { suggest } from '../lib/rules'
@@ -369,8 +370,12 @@ export const useStore = create<State>((set, get) => ({
     {
       const off = get().data.off; const plan = planDedupe(get().data.transactions as unknown as DTxn[], get().data.accounts, get().household?.settings?.dedupe, off ? { rows: off.transactions as unknown as DTxn[], accounts: off.accounts } : null); let n = 0
       for (const g of plan.auto) { await get().mergeDuplicates(g.keeper, g.dups, g.patch as Partial<Transaction>); n += g.dups.length }
+      // 0.40.0: a card or loan payment recorded by hand as a transfer, and the bank's own row for it — one payment, kept as the bank's row
+      // (lib/unconfirmed.ts confirmPlan). Worked out after the merges above, on the rows as they now stand, and only when automatic merging is on.
+      const linked: Array<{ keeper: string; dups: string[]; reason: string }> = []
+      if (dedupeOptions(get().household?.settings?.dedupe).auto !== 'off') for (const c of confirmPlan(get().data)) { await get().mergeDuplicates(c.keeper, [c.dup], c.patch); n++; linked.push({ keeper: c.keeper, dups: [c.dup], reason: c.reason }) }
       // every automatic merge leaves a line in the change history (0.27.0), so it can be found and undone later
-      if (n) { const byId = new Map(get().data.duplicates.map(t => [t.id, t])); const what = plan.auto.flatMap(g => g.dups.map(d => { const t = byId.get(d); return t ? `${t.date} ${t.payee || ''} ${Number(t.amount).toFixed(2)}` : d })).slice(0, 12).join('; '); void get().repo?.logAudit('match', `Merged ${n} duplicate transaction${n === 1 ? '' : 's'}: ${what}${plan.auto.length > 12 ? ' …' : ''}`, { groups: plan.auto.map(g => ({ keeper: g.keeper, dups: g.dups, reason: g.reason })) }).catch(() => {}) }
+      if (n) { const byId = new Map(get().data.duplicates.map(t => [t.id, t])); const what = [...plan.auto, ...linked].flatMap(g => g.dups.map(d => { const t = byId.get(d); return t ? `${t.date} ${t.payee || ''} ${Number(t.amount).toFixed(2)}` : d })).slice(0, 12).join('; '); void get().repo?.logAudit('match', `Merged ${n} duplicate transaction${n === 1 ? '' : 's'}: ${what}${plan.auto.length > 12 ? ' …' : ''}`, { groups: [...plan.auto, ...linked].map(g => ({ keeper: g.keeper, dups: g.dups, reason: g.reason })) }).catch(() => {}) }
       if (n && !quiet) get().toast(`Merged ${n} duplicate transaction${n === 1 ? '' : 's'} — one copy kept (the bank's when there is one). Review or undo in Transactions → Duplicates.`)
       return n
     }
