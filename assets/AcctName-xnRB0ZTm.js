@@ -1,0 +1,1 @@
+import{Ia as e,rn as t}from"./index-Y57z0AG6.js";var n=t();function r(t,r){let{base:i,l4:a}=e(t,r);return a?(0,n.jsxs)(`b`,{children:[i,(0,n.jsx)(`span`,{style:{color:`var(--ink-3)`,fontWeight:400,marginLeft:`.3em`},children:`(${a})`})]}):(0,n.jsx)(`b`,{children:i})}export{r as t};
