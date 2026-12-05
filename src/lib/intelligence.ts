@@ -78,9 +78,11 @@ export const feeText = (d: Pick<Data, 'categories'>, t: Transaction) => `${t.pay
 /** Is this purchase a fee, and which kind? Money the bank moved between your own accounts ("OVERDRAFT PROTECTION TRANSFER") is not a fee,
  *  whatever words it carries — the charge for it ("…TRANSFER FEE") is (0.40.0). */
 export function feeKind(d: Pick<Data, 'categories'>, t: Transaction): 'late' | 'fee' | null {
-  const text = feeText(d, t); if (readsAsTransfer(`${t.payee || ''} ${t.memo || ''}`)) return null
-  return LATE_RX.test(text) ? 'late' : FEE_RX.test(text) ? 'fee' : null
+  return movedNotCharged(`${t.payee || ''} ${t.memo || ''}`) ? null : LATE_RX.test(feeText(d, t)) ? 'late' : FEE_RX.test(feeText(d, t)) ? 'fee' : null
 }
+/** Words that say the bank moved the household's own money rather than charged for something. A description that also names a charge
+ *  ("TRANSFER SERVICE CHARGE", "…TRANSFER FEE") is the charge. */
+export const movedNotCharged = (payeeAndMemo: string) => readsAsTransfer(payeeAndMemo) && !/\b(service|finance|interest|late) charge\b/i.test(payeeAndMemo)
 export interface DoubleCharge { a: Transaction; b: Transaction; days: number }
 /** Two charges that could be one purchase billed twice (0.40.0): the same merchant, the same amount to the cent, in the same account, on
  *  the same day — or up to two days apart when the amount is $25 or more — with nothing else of that amount from that merchant within 20
@@ -88,15 +90,16 @@ export interface DoubleCharge { a: Transaction; b: Transaction; days: number }
  *  mistake, so it is not listed; a subscription billed twice in one month is. A pair the household marked "not a duplicate" is never
  *  listed again. Both rows are real rows in the ledger — a copy of ONE row is the duplicate engine's business (lib/dedupe.ts). */
 export function doubleCharges(d: Data, asOf = today(), lookbackDays = 90): DoubleCharge[] {
-  const from = addDays(asOf, -lookbackDays); const by = new Map<string, Transaction[]>()
-  for (const t of spendTx(d)) { if (t.duplicate_of || t.date < from || t.date > asOf || t.amount < 1) continue; const m = merchantKey(t.payee); if (m === 'unknown') continue
+  const QUIET = 20; const from = addDays(asOf, -lookbackDays), context = addDays(from, -QUIET); const by = new Map<string, Transaction[]>()
+  // rows from the QUIET days before the window are read as neighbours only — they decide whether a pair is a routine, and are never reported
+  for (const t of spendTx(d)) { if (t.duplicate_of || t.date < context || t.date > asOf || t.amount < 1) continue; const m = merchantKey(t.payee); if (m === 'unknown') continue
     const k = `${t.account_id || ''}|${m}|${Math.round(t.amount * 100)}`; const a = by.get(k); if (a) a.push(t); else by.set(k, [t]) }
-  const out: DoubleCharge[] = []; const QUIET = 20
+  const out: DoubleCharge[] = []
   for (const list of by.values()) {
     if (list.length < 2) continue; list.sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id))
     for (let i = 0; i + 1 < list.length; i++) {
       const a = list[i], b = list[i + 1]; const days = diffDays(b.date, a.date)
-      if (!(days === 0 || (days <= 2 && a.amount >= 25)) || (a.dedupe_ok && b.dedupe_ok)) continue
+      if (a.date < from || !(days === 0 || (days <= 2 && a.amount >= 25)) || (a.dedupe_ok && b.dedupe_ok)) continue
       const before = list[i - 1], after = list[i + 2]
       if ((before && diffDays(a.date, before.date) < QUIET) || (after && diffDays(after.date, b.date) < QUIET)) continue
       out.push({ a, b, days }); i++
@@ -154,7 +157,7 @@ export function healthIndicators(d: Data, s: Settings, months = 3, asOf = today(
   // cash-flow score: 60% savings rate vs target, 40% months of cover vs the green runway threshold
   const cfs = Math.round(100 * (0.6 * clamp01((savingsRate ?? 0) / Math.max(0.01, s.savingsTargetPct / 100)) + 0.4 * clamp01((monthsCovered ?? 0) / Math.max(1, s.runwayGreen))))
   // efficiency score: low discretionary share, essentials covered by income, no fees
-  const fees = sum(tx.filter(t => t.kind === 'expense' && FEE_RX.test(`${t.payee || ''} ${t.memo || ''}`)).map(t => t.amount))
+  const fees = sum(tx.filter(t => t.kind === 'expense' && FEE_RX.test(`${t.payee || ''} ${t.memo || ''}`) && !movedNotCharged(`${t.payee || ''} ${t.memo || ''}`)).map(t => t.amount))   // 0.40.0: overdraft cover that moved your own money is not a fee here either
   const eff = Math.round(100 * (0.5 * clamp01(1 - (disc ?? 0) / 0.4) + 0.35 * clamp01(inc > 0 ? 1 - pri('Essential') / per / inc : 0) + 0.15 * clamp01(1 - fees / Math.max(1, spend) * 20)))
   const notes: string[] = []
   if (savingsRate != null && savingsRate < s.savingsTargetPct / 100) notes.push(`Savings rate ${Math.round(savingsRate * 100)}% is below your ${s.savingsTargetPct}% target`)

@@ -73,7 +73,7 @@ export function buildInsights(d: Data, s: Settings, asOf = today()): Insight[] {
   const first = firstOnFile(d); if (!first) return out
   const acct = accountLookup(d); const acctName = (id?: string | null) => acct(id)?.name || 'an account'
   const from = addDays(asOf, -INSIGHT_DAYS + 1), rareFrom = addDays(asOf, -RARE_DAYS + 1)
-  const liveTx = d.transactions.filter(t => t.status !== 'void' && !t.duplicate_of && t.date <= asOf)
+  const liveTx = d.transactions.filter(t => t.status !== 'void' && !t.duplicate_of && budgetable(t) && t.date <= asOf)   // nothing left out of the figures is read
   const inW = liveTx.filter(t => t.date >= from), rare = liveTx.filter(t => t.date >= rareFrom)
   /** the days of the window the household actually has data for — a yearly pace is never worked out from less than three weeks */
   const daysOn = Math.min(INSIGHT_DAYS, diffDays(asOf, first) + 1), rareOn = Math.min(RARE_DAYS, diffDays(asOf, first) + 1)
@@ -145,7 +145,8 @@ export function buildInsights(d: Data, s: Settings, asOf = today()): Insight[] {
     }
     const flexLines = drillLines(d, { from, to: asOf, priority: 'Discretionary' }); const byCat = new Map<string, typeof flexLines>()
     for (const l of flexLines) { const n = d.categories.find(c => c.id === l.category_id)?.name; if (!n) continue; const a = byCat.get(n); if (a) a.push(l); else byCat.set(n, [l]) }
-    const cats = [...byCat.entries()].map(([name, ls]) => ({ name, ls, total: round2(sum(ls.map(l => l.amount))) })).filter(x => x.ls.length >= 12 && x.total >= 300).sort((a, b) => b.total - a.total)
+    // purchases are counted by transaction — a receipt split into several slices is one purchase
+    const cats = [...byCat.entries()].map(([name, ls]) => ({ name, ls, n: lineIds(ls).length, total: round2(sum(ls.map(l => l.amount))) })).filter(x => x.n >= 12 && x.total >= 300).sort((a, b) => b.total - a.total)
     let shown = 0
     for (const x of cats) {
       if (shown >= 2) break
@@ -153,10 +154,10 @@ export function buildInsights(d: Data, s: Settings, asOf = today()): Insight[] {
       const top = [...mer.entries()].sort((a, b) => b[1].total - a[1].total)
       if (top[0] && habitKeys.has(top[0][0]) && top[0][1].total >= x.total * 0.8) continue   // that merchant's own insight already says it
       const fifth = yearly(x.total * 0.2, daysOn); shown++
-      out.push({ id: 'category_habit:' + x.name, kind: 'category_habit', severity: 'info', title: `${x.name}: ${x.ls.length} purchases, ${fmtMoney(x.total)} in ${windowWords}`,
+      out.push({ id: 'category_habit:' + x.name, kind: 'category_habit', severity: 'info', title: `${x.name}: ${x.n} purchases, ${fmtMoney(x.total)} in ${windowWords}`,
         why: `About ${fmtMoney(x.total / daysOn * 30.4)} a month. Most of it went to ${list(top.slice(0, 3).map(([, m]) => `${m.name} (${fmtMoney(m.total)})`))}.`,
         action: `Trimming this by a fifth keeps about ${fmtMoney(fifth)} a year — a budget line for it shows you how the month is going while there is still time to change it.`,
-        impact: fifth, impactLabel: `${fmtMoney(fifth)} a year for a fifth less`, drill: { from, to: asOf, category: x.name }, count: x.ls.length, link: { to: '/budget', label: 'Budget' } })
+        impact: fifth, impactLabel: `${fmtMoney(fifth)} a year for a fifth less`, drill: { from, to: asOf, category: x.name, priority: 'Discretionary' }, count: x.ls.length, link: { to: '/budget', label: 'Budget' } })
     }
   }
 
@@ -194,8 +195,9 @@ export function buildInsights(d: Data, s: Settings, asOf = today()): Insight[] {
   }
 
   // ---- purchases with no category ----
-  const uncat: DrillFilter = { from, to: asOf, category: 'Uncategorized' }; const ul = drillLines(d, uncat).filter(l => l.amount > 0); const ut = round2(sum(ul.map(l => l.amount)))
-  if (ul.length >= 3 || ut >= 100) out.push({ id: 'uncategorized', kind: 'uncategorized', severity: 'info', title: `${plural(ul.length, 'purchase')} (${fmtMoney(ut)}) ${ul.length === 1 ? 'has' : 'have'} no category`,
+  // counted: purchases only. The drill-down names those transactions, so a refund with no category is not mixed into the list.
+  const ul = drillLines(d, { from, to: asOf, category: 'Uncategorized' }).filter(l => l.amount > 0); const ut = round2(sum(ul.map(l => l.amount))); const uncat: DrillFilter = { from, to: asOf, category: 'Uncategorized', ids: lineIds(ul) }
+  if (ul.length >= 3 || ut >= 100) out.push({ id: 'uncategorized', kind: 'uncategorized', severity: 'info', title: `${plural(lineIds(ul).length, 'purchase')} (${fmtMoney(ut)}) ${lineIds(ul).length === 1 ? 'has' : 'have'} no category`,
     why: `They are in your spending total for ${windowWords} but in no budget line, so the budget reads better than the month really was.`, action: 'File them in one pass: the review screen suggests a category for each, and remembers your answer for next time.', impact: ut, impactLabel: '', drill: uncat, count: lineIds(ul).length, link: { to: '/transactions?review=1', label: 'Review uncategorized' } })
 
   // ---- charged twice ----
@@ -248,7 +250,7 @@ export function buildInsights(d: Data, s: Settings, asOf = today()): Insight[] {
     out.push({ id: 'feed_stopped:' + when, kind: 'feed_stopped', severity: 'warn', title: `${plural(stopped.length, 'account')} stopped updating from the bank on ${fmtD(when)}`,
       why: `${list(stopped.slice(0, 4).map(a => a.name))}${stopped.length > 4 ? ' and others' : ''}. Your other accounts are current, so anything spent or received on ${stopped.length === 1 ? 'this one' : 'these'} since then is missing from every figure here.`, action: 'Open Connections and sign in to that bank again — a bank asks for this every so often.', impact: 0, impactLabel: '', drill: null, count: 0, link: { to: '/connections', label: 'Connections' } }) }
 
-  // the button says how many lines the panel will list — counted by the panel's own rule, so the two always agree
+  // the button says how many lines the panel will list — counted by the panel's own rule (a split transaction is a line per slice there), so the two always agree
   for (const i of out) if (i.drill) { i.count = drillLines(d, i.drill).length; if (!i.count) i.drill = null }
   return out.sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.impact - a.impact)
 }

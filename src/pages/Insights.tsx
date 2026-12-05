@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useData } from '../app/hooks'
 import { useStore } from '../app/store'
@@ -35,7 +35,9 @@ export function InsightsPage() {
   const allInsights = useMemo(() => buildInsights(data, settings, today()), [data, settings]); const [more, setMore] = useState(false)
   const insights = useMemo(() => visibleInsights(allInsights, settings.insightHide, today()), [allInsights, settings.insightHide]); const hiddenN = allInsights.length - insights.length
   const see = (i: Insight) => { if (i.drill) drill(i.title, i.drill, i.why) }
-  const hide = (i: Insight) => guarded(() => saveSettings({ insightHide: hideInsight(useStore.getState().settings().insightHide, i.id, today()) }), 'Hidden for 30 days')
+  // one save at a time: each reads the map the save before it wrote, so hiding two in quick succession keeps both
+  const hideQueue = useRef<Promise<unknown>>(Promise.resolve())
+  const hide = (i: Insight) => { const next = hideQueue.current.catch(() => {}).then(() => guarded(() => saveSettings({ insightHide: hideInsight(useStore.getState().settings().insightHide, i.id, today()) }), 'Hidden for 30 days')); hideQueue.current = next; return next }
   const showHidden = () => guarded(() => saveSettings({ insightHide: {} }), 'Showing every insight again')
   const fix = (i: Insight) => { const f = i.fix; if (!f) return
     if (f.kind === 'not_duplicate') return guarded(() => useStore.getState().notDuplicates(f.ids), 'Kept as two separate charges')

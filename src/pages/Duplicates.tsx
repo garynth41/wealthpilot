@@ -5,7 +5,7 @@ import { useData } from '../app/hooks'
 import { useStore } from '../app/store'
 import type { Account, Data, OffBooks, Transaction } from '../app/data/types'
 import { Btn, Note, Pill, MHead, MBody, MFoot, useConfirm } from '../components/ui'
-import { planDedupe, keeperOrder, keeperPatch, origin, type DTxn, type DedupeOptions } from '../lib/dedupe'
+import { planDedupe, keeperOrder, keeperPatch, origin, dedupeOptions, type DTxn, type DedupeOptions } from '../lib/dedupe'
 import { fmtD } from '../lib/dates'
 import { fm2 } from '../lib/money'
 import { unconfirmedEntries, confirmPlan, confirmPatch, WAIT_DAYS } from '../lib/unconfirmed'
@@ -21,7 +21,7 @@ export function duplicateCounts(txns: Transaction[], merged: Transaction[], acco
 }
 
 /** What the review still holds beyond look-alike pairs (0.40.0): entries with no bank record to settle, and payments about to be linked on their own. */
-export const unconfirmedCounts = (d: Data) => ({ review: unconfirmedEntries(d).length, auto: confirmPlan(d).length })
+export const unconfirmedCounts = (d: Data, options?: DedupeOptions | null) => ({ review: unconfirmedEntries(d).length, auto: dedupeOptions(options).auto === 'off' ? 0 : confirmPlan(d).length })
 
 export function DuplicatesReview({ onDone }: { onDone: () => void }) {
   const { data, acctLabels, guarded, canEdit, settings } = useData(); const st = useStore.getState; const confirm = useConfirm()
@@ -37,7 +37,9 @@ export function DuplicatesReview({ onDone }: { onDone: () => void }) {
   }, 'Merged — one copy kept')
   const keepBoth = (a: string, b: string) => guarded(() => st().notDuplicates([a, b]), 'Marked as two different transactions')
   // 0.40.0: entries recorded by hand with no bank record behind them, and the payments the next pass will link on its own
-  const loose = useMemo(() => unconfirmedEntries(data), [data]); const toLink = useMemo(() => confirmPlan(data).length, [data])
+  const loose = useMemo(() => unconfirmedEntries(data), [data])
+  // with automatic merging switched off nothing is linked in a pass: those payments are decided one by one in the list below
+  const toLink = useMemo(() => (dedupeOptions(settings.dedupe).auto === 'off' ? 0 : confirmPlan(data).length), [data, settings.dedupe])
   const samePayment = (entryId: string, bankId: string) => guarded(async () => {
     const e = byId.get(entryId), b = byId.get(bankId); if (!e || !b) return
     await st().mergeDuplicates(b.id, [e.id], confirmPatch(st().data, e, b))
@@ -54,7 +56,7 @@ export function DuplicatesReview({ onDone }: { onDone: () => void }) {
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}><span className="note" style={{ margin: 0, flex: 1 }}>{p.reason}</span>
         {canEdit && <><Btn sm primary onClick={() => merge(p.a, p.b)}>Same transaction — keep one</Btn><Btn sm onClick={() => keepBoth(p.a, p.b)}>Two different transactions</Btn></>}</div></div>)}
     <h3 style={{ margin: '14px 0 6px' }} data-testid="loose-h">Recorded by hand, not confirmed by the bank ({loose.length})</h3>
-    {loose.length === 0 ? <div className="empty">Every payment you recorded on a bank-linked account has a bank row behind it.</div> : <>
+    {loose.length === 0 ? <div className="empty">No recorded payments need review.</div> : <>
       <Note>These are payments you typed, took from email or marked paid on an account the bank reports on — and the bank has not shown them. Either the bank shows the payment as a separate row (then it is counted twice until the two are linked), or the bank never saw it. An entry waits {WAIT_DAYS} days for the bank before it is listed.</Note>
       {loose.map(u => <div key={u.txn.id} className="card" data-loose={u.txn.id} style={{ padding: 10, marginBottom: 8, boxShadow: 'none', border: '1px solid var(--line)' }}>
         {line(u.txn)}

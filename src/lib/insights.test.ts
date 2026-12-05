@@ -5,7 +5,7 @@ import { demoSeed } from '../app/data/demoSeed'
 import { SETTINGS_DEFAULTS, type Account, type Data, type Transaction } from '../app/data/types'
 import { buildInsights, visibleInsights, hideInsight, INSIGHT_DAYS } from './insights'
 import { unconfirmedEntries, confirmPlan, confirmPatch, feedThrough, feedSpan, WAIT_DAYS } from './unconfirmed'
-import { doubleCharges, feeKind, wasteDetection } from './intelligence'
+import { doubleCharges, feeKind, healthIndicators, movedNotCharged, wasteDetection } from './intelligence'
 import { drillLines, summarize } from './drill'
 import { planDedupe, type DTxn } from './dedupe'
 
@@ -41,6 +41,11 @@ describe('charged twice', () => {
     const d = world([bank({ date: '2026-09-05', payee: 'NETFLIX', amount: 15.49 }), bank({ date: '2026-10-05', payee: 'NETFLIX', amount: 15.49 }), bank({ id: 'n1', date: '2026-11-05', payee: 'NETFLIX', amount: 15.49 }), bank({ id: 'n2', date: '2026-11-05', payee: 'NETFLIX', amount: 15.49 })])
     expect(doubleCharges(d, T0).map(c => [c.a.id, c.b.id])).toEqual([['n1', 'n2']])
   })
+  it('reads the days before the window as neighbours, so a routine cut by the window edge is still a routine', () => {
+    const d = world(['2026-09-04', '2026-09-06', '2026-09-08'].map(date => bank({ date, payee: 'CAR WASH', amount: 30 })))   // the window opens Sep 6
+    expect(doubleCharges(d, T0)).toHaveLength(0)
+    expect(doubleCharges(world([bank({ date: '2026-09-03', payee: 'CAR WASH', amount: 30 }), bank({ date: '2026-09-04', payee: 'CAR WASH', amount: 30 })]), T0)).toHaveLength(0)   // a pair wholly before the window is not reported
+  })
   it('is never listed again once marked not a duplicate, and only within one account', () => {
     const d = world([bank({ date: '2026-11-10', payee: 'HULU', amount: 17.99, dedupe_ok: true }), bank({ date: '2026-11-10', payee: 'HULU', amount: 17.99, dedupe_ok: true }), bank({ date: '2026-11-11', payee: 'TARGET', amount: 60 }), bank({ date: '2026-11-11', payee: 'TARGET', amount: 60, account_id: 'card' })])
     expect(doubleCharges(d, T0)).toHaveLength(0)
@@ -53,6 +58,15 @@ describe('what counts as a fee', () => {
     expect(feeKind(d, tx({ payee: 'MONTHLY MAINTENANCE FEE' }))).toBe('fee'); expect(feeKind(d, tx({ payee: 'CARD SERVICES', memo: 'Late fee' }))).toBe('late')
     expect(feeKind(d, tx({ payee: 'HARDWARE STORE #123', category_id: cat('Home maintenance')?.id ?? null }))).toBeNull()
     expect(feeKind(d, tx({ payee: 'OVERDRAFT PROTECTION TRANSFER FROM SAV 1111' }))).toBeNull(); expect(feeKind(d, tx({ payee: 'OVERDRAFT PROTECTION TRANSFER FEE' }))).toBe('fee')
+  })
+})
+
+describe('fees: a charge that mentions a transfer is still a charge', () => {
+  it('keeps a service charge, drops plain overdraft cover — in the health scores too', () => {
+    const d = world([]); expect(feeKind(d, tx({ payee: 'WIRE TRANSFER SERVICE CHARGE' }))).toBe('fee'); expect(movedNotCharged('OVERDRAFT PROTECTION TRANSFER FROM SAV 1111')).toBe(true); expect(movedNotCharged('ONLINE TRANSFER FEE')).toBe(false)
+    const withCover = world([...months(), bank({ date: '2026-10-10', payee: 'OVERDRAFT PROTECTION TRANSFER FROM SAV 1111', amount: 200 })])
+    expect(healthIndicators(withCover, S, 3, T0).notes.join(' ')).not.toMatch(/fees/)
+    expect(healthIndicators(world([...months(), bank({ date: '2026-10-10', payee: 'OVERDRAFT ITEM FEE', amount: 15 })]), S, 3, T0).notes.join(' ')).toMatch(/15\.00 went to fees/)
   })
 })
 
@@ -107,6 +121,17 @@ describe('entries the bank never confirmed', () => {
     expect(confirmPlan(world([e({ to_account_id: 'sav' }), b()]))).toHaveLength(0)   // only payments onto a card or loan
     expect(confirmPlan(world([e(), b({ account_id: 'sav' })]))).toHaveLength(0)
   })
+  it('leaves a card the bank feeds to the duplicate engine: no automatic link, and a link by hand keeps the bank row an expense', () => {
+    const e = tx({ id: 'e', date: '2026-12-01', kind: 'transfer', to_account_id: 'card', payee: 'Summit Card', amount: 300 }), b = bank({ id: 'b', date: '2026-11-30', payee: 'SUMMIT CARD PAYMENT', amount: 300 })
+    const fedCard = world([e, b, bank({ date: '2026-11-15', account_id: 'card', payee: 'GROCER', amount: 40 })])
+    expect(confirmPlan(fedCard)).toHaveLength(0); expect(confirmPatch(fedCard, e, b).kind).toBeUndefined()   // the card's own row, when it arrives, can only pair with an expense
+    expect(confirmPatch(world([e, b]), e, b)).toMatchObject({ kind: 'transfer', to_account_id: 'card' })
+  })
+  it('offers a close amount for a plain purchase only — a payment onto another account is linked to the cent or not at all', () => {
+    const span = [bank({ date: '2026-08-04', payee: 'GROCER', amount: 31 }), bank({ date: '2026-12-04', payee: 'GROCER', amount: 33 })]
+    const d = world([...span, bank({ id: 'b', date: '2026-11-12', payee: 'AUTO LENDER', amount: 110 }), tx({ id: 'loan', date: '2026-11-10', kind: 'transfer', to_account_id: 'card', payee: 'Auto Lender', amount: 100 }), tx({ id: 'buy', date: '2026-11-10', payee: 'Auto Lender', amount: 100 })])
+    const u = new Map(unconfirmedEntries(d, T0).map(x => [x.txn.id, x])); expect(u.get('loan')!.candidates).toHaveLength(0); expect(u.get('buy')!.candidates.map(c => [c.txn.id, c.exact])).toEqual([['b', false]])
+  })
   it('a plain typed purchase linked by hand keeps the bank row an expense', () => {
     const d = world([]); expect(confirmPatch(d, tx({ payee: 'Cable Co', amount: 82.4, category_id: cat('Internet').id }), bank({ payee: 'CABLE CO', amount: 82.4 }))).toEqual({ category_id: cat('Internet').id })
   })
@@ -157,6 +182,18 @@ describe('insights', () => {
     const un = one(d, 'unconfirmed'); expect(un.count).toBe(1); expect(un.link?.to).toBe('/transactions?dups=1'); expect(drillLines(d, un.drill!).map(l => l.txn.id)).toEqual(['typed'])
     const uc = one(d, 'uncategorized'); expect(uc.count).toBe(3); expect(uc.title).toContain('$150')
     const pl = one(d, 'pay_later'); expect(pl.title).toContain('2 lenders'); expect(pl.severity).toBe('warn')
+  })
+  it('counts purchases by transaction, keeps a drill-down to what it counted, and reads nothing left out of the figures', () => {
+    const dining = [...Array(13)].map((_, k) => bank({ id: 'din' + k, date: addDays('2026-09-12', k * 6), payee: 'BISTRO ' + (k % 4), amount: 30, category_id: cat('Dining out').id }))
+    const d = world([...months(), ...dining, bank({ id: 'ref', date: '2026-11-11', kind: 'income', account_id: 'card', payee: 'STORE REFUND', amount: 25 }), ...[1, 2, 3].map(k => bank({ date: `2026-11-1${k}`, payee: 'MYSTERY ' + k, amount: 50 })),
+      bank({ date: '2026-10-12', kind: 'income', payee: 'RETURN OF POSTED ITEM', amount: 210, exclude_from_budget: true }), bank({ date: '2026-10-05', payee: 'AFFIRM PAY', amount: 40, exclude_from_budget: true }), bank({ date: '2026-11-05', payee: 'KLARNA', amount: 25, exclude_from_budget: true })])
+    const ch = one(d, 'category_habit'); expect(ch.title).toContain('13 purchases'); expect(ch.drill).toMatchObject({ category: 'Dining out', priority: 'Discretionary' })
+    const uc = one(d, 'uncategorized'); expect(uc.title).toContain('3 purchases ($150)'); const ls = drillLines(d, uc.drill!); expect(ls).toHaveLength(3); expect(summarize(d, ls).total).toBe(150)   // the refund with no category is not in the list
+    expect(kinds(d)).not.toContain('returned'); expect(kinds(d)).not.toContain('pay_later')
+    // one receipt split into twelve slices is one purchase, not a habit
+    const big = bank({ id: 'big', date: '2026-11-20', payee: 'WAREHOUSE CLUB', amount: 360, category_id: null })
+    const split = world([...months(), big], { splits: [...Array(12)].map((_, k) => ({ id: 'sp' + k, household_id: 'h', transaction_id: 'big', category_id: cat('Dining out').id, amount: 30, memo: null, sort_order: k })) as Data['splits'] })
+    expect(kinds(split)).not.toContain('category_habit')
   })
   it('notices the same thing listed as two accounts, and a bank that stopped sending', () => {
     const car = (id: string, balance: number) => acct(id, 'Truck', 'other_asset', { balance })

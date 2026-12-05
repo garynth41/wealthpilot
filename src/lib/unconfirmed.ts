@@ -57,12 +57,13 @@ export interface UnconfirmedEntry {
 }
 
 /** What the kept bank row takes over when a typed entry is linked to it: the links it is missing (category, bill, goal) and — when the
- *  typed entry was a payment onto a card or loan, or a move to an account the bank does not feed — that it is a transfer to that account,
- *  exactly as a paired card payment is (lib/dedupe.ts paymentPairs). */
+ *  typed entry was a payment or a move to an account that has no bank rows of its own — that it is a transfer to that account, exactly
+ *  as a paired card payment is (lib/dedupe.ts paymentPairs). When the other account IS fed by the bank the row is left the expense it
+ *  arrived as: the engine pairs it with the card's own row when that arrives, and it can only pair an expense. */
 export function confirmPatch(d: Pick<Data, 'accounts' | 'transactions'>, entry: Transaction, bank: Transaction, feeds = feedThrough(d)): Partial<Transaction> {
   const p = keeperPatch(D(bank), [D(entry)]) as Partial<Transaction>
   const to = entry.kind === 'transfer' && entry.to_account_id ? d.accounts.find(a => a.id === entry.to_account_id) : undefined
-  if (to && bank.kind === 'expense' && bank.account_id && bank.account_id !== to.id && (LIABILITY_KINDS.includes(to.kind) || !feeds.has(to.id))) { p.kind = 'transfer'; p.to_account_id = to.id }
+  if (to && bank.kind === 'expense' && bank.account_id && bank.account_id !== to.id && !feeds.has(to.id)) { p.kind = 'transfer'; p.to_account_id = to.id }
   return p
 }
 
@@ -75,7 +76,9 @@ function candidatesFor(d: Data, e: Transaction, banks: Transaction[], claimed: S
     if (claimed.has(b.id) || !b.account_id || (b.kind !== 'expense' && b.kind !== 'transfer')) continue
     if (to && b.account_id === to.id) continue   // the card's own side of the payment is not money leaving the paying account
     const days = diffDays(b.date, e.date); if (Math.abs(days) > LOOK_DAYS) continue
-    const exact = cents(b) === cents(e); const near = !exact && nearAmount(Number(b.amount), Number(e.amount))
+    // a close amount is offered for a plain purchase only. A payment onto another account already moved that account's balance by the
+    // amount typed, so it is linked to the cent or not at all — correct the entry's amount first and it is offered.
+    const exact = cents(b) === cents(e); const near = !exact && e.kind === 'expense' && nearAmount(Number(b.amount), Number(e.amount))
     if (!exact && !near) continue
     const sameAccount = !!e.account_id && b.account_id === e.account_id
     const sim = Math.max(payeeSimilarity(e.payee, b.payee) ?? 0, to && namesAccount(D(b), to) ? 1 : 0)
@@ -114,9 +117,10 @@ export function unconfirmedEntries(d: Data, asOf = today()): UnconfirmedEntry[] 
 }
 
 export interface Confirm { keeper: string; dup: string; patch: Partial<Transaction>; reason: string }
-/** The links that are safe without asking: a payment typed as a transfer from an account onto a card or loan, and ONE bank payment out of
- *  that same account for the same amount to the cent within MAX_GAP_DAYS whose description names the card (or the entry's own payee) —
- *  each the other's only candidate. The bank row is kept and becomes the transfer; the typed copy is hidden and can be restored from the
+/** The links that are safe without asking: a payment typed as a transfer from an account onto a card or loan that has no bank rows of its
+ *  own, and ONE bank payment out of that same account for the same amount to the cent within MAX_GAP_DAYS whose description names the
+ *  card or reads like the entry's own payee — each the other's only candidate. A card the bank does feed is left to the engine, which
+ *  pairs the two bank rows of the payment itself and then takes in the typed copy. The bank row is kept and becomes the transfer; the typed copy is hidden and can be restored from the
  *  Duplicates review like any other merge. */
 export function confirmPlan(d: Data): Confirm[] {
   const feeds = feedThrough(d)
@@ -126,7 +130,7 @@ export function confirmPlan(d: Data): Confirm[] {
   const byCents = new Map<string, Transaction[]>(); for (const b of banks) { const k = `${b.account_id}|${cents(b)}`; const a = byCents.get(k); if (a) a.push(b); else byCents.set(k, [b]) }
   const forEntry = new Map<string, string[]>(), forBank = new Map<string, string[]>()
   for (const e of entries) {
-    const to = d.accounts.find(a => a.id === e.to_account_id); if (!to || !LIABILITY_KINDS.includes(to.kind)) continue
+    const to = d.accounts.find(a => a.id === e.to_account_id); if (!to || !LIABILITY_KINDS.includes(to.kind) || feeds.has(to.id)) continue
     for (const b of byCents.get(`${e.account_id}|${cents(e)}`) || []) {
       if (Math.abs(diffDays(b.date, e.date)) > MAX_GAP_DAYS) continue
       if (!namesAccount(D(b), to) && (payeeSimilarity(e.payee, b.payee) ?? 0) < 0.5) continue

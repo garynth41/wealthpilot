@@ -45,7 +45,7 @@ export function TransactionsPage() {
   const pushUndo = useStore.getState().pushUndo
   const sp = spanFor(data, settings); const t = today()
   const dupN = useMemo(() => duplicateCounts(data.transactions, data.duplicates, data.accounts, settings.dedupe, data.off), [data.transactions, data.duplicates, data.accounts, settings.dedupe, data.off]); const openDups = () => open(<DuplicatesReview onDone={close} />, { wide: true })
-  const looseN = useMemo(() => unconfirmedCounts(data), [data])   // 0.40.0: recorded by hand, not confirmed by the bank
+  const looseN = useMemo(() => unconfirmedCounts(data, settings.dedupe), [data, settings.dedupe])   // 0.40.0: recorded by hand, not confirmed by the bank
   const from = range === 'period' ? sp.start : range === '30' ? addDays(t, -29) : range === 'month' ? monthStart(curMonth()) : range === '90' ? addDays(t, -89) : '0000'
   const to = range === 'period' ? sp.end : '9999'
   const ids = useMemo(() => { const raw = params.get('ids') || ''; if (raw === '@set' || raw.startsWith('@set.')) { try { const v: unknown = JSON.parse(sessionStorage.getItem(LEDGER_SET + raw.slice(4)) || '[]'); return new Set(Array.isArray(v) ? v.map(String) : []) } catch { return new Set<string>() } } return new Set(raw.split(',').filter(Boolean)) }, [params])
